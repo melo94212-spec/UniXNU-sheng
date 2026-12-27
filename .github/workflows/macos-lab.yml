@@ -151,7 +151,7 @@ jobs:
 
       - name: Install build tools
         run: |
-          brew install dtc cmake mtools ninja bison pkgconf rustup unifdef openssl@3 zstd glslang
+          brew install dtc cmake mtools ninja bison pkgconf unifdef openssl@3 zstd glslang
           LLVM_PREFIX="$RUNNER_TEMP/llvm-x64"
           mkdir -p "$LLVM_PREFIX"
           curl -fL --retry 3 -o "$RUNNER_TEMP/llvm.tar.xz" https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-macOS-X64.tar.xz
@@ -177,6 +177,14 @@ jobs:
           echo "CLANG_BIN=$TOOLCHAIN_DIR/" >> "$GITHUB_ENV"
           echo "NATIVE_METAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
           echo "UNIXNU_NATIVEMETAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
+
+          # Homebrew has no x86_64 macOS bottles on Intel runners, so installing the
+          # rustup formula would bootstrap rustc from source (hours). Use the official
+          # prebuilt x86_64-apple-darwin rustup-init instead.
+          curl -fL --retry 3 -o "$RUNNER_TEMP/rustup-init" https://static.rust-lang.org/rustup/dist/x86_64-apple-darwin/rustup-init
+          chmod +x "$RUNNER_TEMP/rustup-init"
+          "$RUNNER_TEMP/rustup-init" -y --default-toolchain none --profile minimal
+          export PATH="$HOME/.cargo/bin:$PATH"
 
           RUST_CHANNEL="stable"
           if [ -f "NativeMetal/rust-toolchain.toml" ]; then
