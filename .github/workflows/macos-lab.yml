@@ -47,7 +47,7 @@ jobs:
 
   images:
     if: ${{ !inputs.export_build_inputs }}
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 360
     env:
       UNIXNU_IPSW_JOBS: 16
@@ -151,9 +151,17 @@ jobs:
 
       - name: Install build tools
         run: |
-          brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup unifdef openssl@3 zstd blacktop/tap/ipsw glslang
-          LLVM_PREFIX=$(brew --prefix llvm)
-          LLD_PREFIX=$(brew --prefix lld)
+          brew install dtc cmake mtools ninja bison pkgconf rustup unifdef openssl@3 zstd glslang
+          LLVM_PREFIX="$RUNNER_TEMP/llvm-x64"
+          mkdir -p "$LLVM_PREFIX"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/llvm.tar.xz" https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-macOS-X64.tar.xz
+          tar -xJf "$RUNNER_TEMP/llvm.tar.xz" -C "$LLVM_PREFIX" --strip-components=1
+          LLD_PREFIX="$LLVM_PREFIX"
+          IPSW_PREFIX="$RUNNER_TEMP/ipsw"
+          mkdir -p "$IPSW_PREFIX/bin"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/ipsw.tar.gz" https://github.com/blacktop/ipsw/releases/download/v3.1.763/ipsw_3.1.763_macOS_x86_64.tar.gz
+          tar -xzf "$RUNNER_TEMP/ipsw.tar.gz" -C "$IPSW_PREFIX/bin"
+          echo "$IPSW_PREFIX/bin" >> "$GITHUB_PATH"
           BISON_PREFIX=$(brew --prefix bison)
           # Keep Homebrew llvm OFF PATH so Xcode clang compiles XNU/macOS cleanly.
           {
