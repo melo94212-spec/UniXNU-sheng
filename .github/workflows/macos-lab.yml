@@ -158,15 +158,8 @@ jobs:
             /usr/local/Cellar
             /usr/local/opt
             /usr/local/bin
-            /usr/local/lib
-            /usr/local/include
-            /usr/local/share
-            /usr/local/etc
-            ${{ runner.temp }}/llvm-x64
             ${{ runner.temp }}/llvm20-build/bin
             ${{ runner.temp }}/ipsw
-            ~/.rustup
-            ~/.cargo
 
       - name: Install build tools
         run: |
@@ -273,15 +266,8 @@ jobs:
             /usr/local/Cellar
             /usr/local/opt
             /usr/local/bin
-            /usr/local/lib
-            /usr/local/include
-            /usr/local/share
-            /usr/local/etc
-            ${{ runner.temp }}/llvm-x64
             ${{ runner.temp }}/llvm20-build/bin
             ${{ runner.temp }}/ipsw
-            ~/.rustup
-            ~/.cargo
 
       - name: Identify kernel SDK cache
         id: kernel-sdk
