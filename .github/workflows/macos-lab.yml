@@ -175,12 +175,30 @@ jobs:
           done
           ln -sf "$LLD_PREFIX/bin/lld-link" "$TOOLCHAIN_DIR/lld-link"
           # Core host-environment check resolves llvm-objcopy via PATH, not CLANG_BIN.
+          # LLVM 19's llvm-objcopy lacks Mach-O --globalize-symbol/--remove-section
+          # support (added in LLVM 20). Official LLVM 20 has no macOS X64 tarball,
+          # so build just the llvm-objcopy target from the 72MB llvm-20.1.8 source.
+          LLVM20_SRC="$RUNNER_TEMP/llvm20-src"
+          LLVM20_BUILD="$RUNNER_TEMP/llvm20-build"
+          if [ ! -x "$LLVM20_BUILD/bin/llvm-objcopy" ]; then
+            curl -fL --retry 3 -o "$RUNNER_TEMP/llvm20.src.tar.xz" https://github.com/llvm/llvm-project/releases/download/llvmorg-20.1.8/llvm-20.1.8.src.tar.xz
+            mkdir -p "$LLVM20_SRC"
+            tar -xJf "$RUNNER_TEMP/llvm20.src.tar.xz" -C "$LLVM20_SRC" --strip-components=1
+            cmake -S "$LLVM20_SRC" -B "$LLVM20_BUILD" -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DLLVM_TARGETS_TO_BUILD="AArch64" \
+              -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
+              -DLLVM_BUILD_UTILS=OFF -DLLVM_ENABLE_ZSTD=OFF \
+              -DCMAKE_C_COMPILER="$(xcrun -f clang)" -DCMAKE_CXX_COMPILER="$(xcrun -f clang++)"
+            cmake --build "$LLVM20_BUILD" --target llvm-objcopy -j "$(sysctl -n hw.ncpu)"
+          fi
           # Expose all llvm-* tools (but not clang) so Xcode clang stays the compiler.
           LLVM_TOOLS_BIN="$RUNNER_TEMP/llvm-tools-bin"
           mkdir -p "$LLVM_TOOLS_BIN"
           for tool in "$LLVM_PREFIX"/bin/llvm-*; do
             ln -sf "$tool" "$LLVM_TOOLS_BIN/$(basename "$tool")"
           done
+          ln -sf "$LLVM20_BUILD/bin/llvm-objcopy" "$LLVM_TOOLS_BIN/llvm-objcopy"
           echo "$LLVM_TOOLS_BIN" >> "$GITHUB_PATH"
           echo "CLANG_BIN=$TOOLCHAIN_DIR/" >> "$GITHUB_ENV"
           echo "NATIVE_METAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
