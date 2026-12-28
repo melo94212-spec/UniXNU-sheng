@@ -184,6 +184,11 @@ jobs:
             curl -fL --retry 3 -o "$RUNNER_TEMP/llvm20.src.tar.xz" https://github.com/llvm/llvm-project/releases/download/llvmorg-20.1.8/llvm-20.1.8.src.tar.xz
             mkdir -p "$LLVM20_SRC"
             tar -xJf "$RUNNER_TEMP/llvm20.src.tar.xz" -C "$LLVM20_SRC" --strip-components=1
+            # llvm-20.1.8.src.tar.xz is the standalone llvm/ subproject; its
+            # CMakeLists.txt includes ../cmake/Modules/{CMakePolicy,LLVMVersion}.cmake
+            # from the separate cmake tarball at the same level.
+            curl -fL --retry 3 -o "$RUNNER_TEMP/cmake20.src.tar.xz" https://github.com/llvm/llvm-project/releases/download/llvmorg-20.1.8/cmake-20.1.8.src.tar.xz
+            tar -xJf "$RUNNER_TEMP/cmake20.src.tar.xz" -C "$RUNNER_TEMP" --strip-components=1
             cmake -S "$LLVM20_SRC" -B "$LLVM20_BUILD" -G Ninja \
               -DCMAKE_BUILD_TYPE=Release \
               -DLLVM_TARGETS_TO_BUILD="AArch64" \
