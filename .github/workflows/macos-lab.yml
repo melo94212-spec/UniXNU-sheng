@@ -149,6 +149,25 @@ jobs:
             device/drivers/Ath12kWifi/deps
             device/.cache/firmware
 
+      - name: Restore Intel toolchain cache
+        id: intel-tools
+        uses: actions/cache/restore@v4
+        with:
+          key: intel-tools-v1-${{ runner.os }}
+          path: |
+            /usr/local/Cellar
+            /usr/local/opt
+            /usr/local/bin
+            /usr/local/lib
+            /usr/local/include
+            /usr/local/share
+            /usr/local/etc
+            ${{ runner.temp }}/llvm-x64
+            ${{ runner.temp }}/llvm20-build/bin
+            ${{ runner.temp }}/ipsw
+            ~/.rustup
+            ~/.cargo
+
       - name: Install build tools
         run: |
           brew install dtc cmake mtools ninja bison pkgconf unifdef openssl@3 zstd glslang
@@ -205,6 +224,18 @@ jobs:
             ln -sf "$tool" "$LLVM_TOOLS_BIN/$(basename "$tool")"
           done
           ln -sf "$LLVM20_BUILD/bin/llvm-objcopy" "$LLVM_TOOLS_BIN/llvm-objcopy"
+          # Some core tree scripts resolve llvm as a hardcoded Path
+          # (/usr/local/opt/llvm/bin/llvm-objcopy) instead of PATH. Populate
+          # Homebrew's Intel opt prefix with our LLVM tools, with the LLVM 20
+          # Mach-O-capable llvm-objcopy in that slot too.
+          mkdir -p /usr/local/opt/llvm/bin /usr/local/opt/lld/bin
+          for tool in "$LLVM_PREFIX"/bin/llvm-*; do
+            ln -sf "$tool" "/usr/local/opt/llvm/bin/$(basename "$tool")"
+          done
+          ln -sf "$LLVM20_BUILD/bin/llvm-objcopy" /usr/local/opt/llvm/bin/llvm-objcopy
+          for tool in "$LLVM_PREFIX"/bin/lld*; do
+            ln -sf "$tool" "/usr/local/opt/lld/bin/$(basename "$tool")"
+          done
           echo "$LLVM_TOOLS_BIN" >> "$GITHUB_PATH"
           echo "CLANG_BIN=$TOOLCHAIN_DIR/" >> "$GITHUB_ENV"
           echo "NATIVE_METAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
@@ -231,6 +262,26 @@ jobs:
           fi
           rustup toolchain install "$RUST_CHANNEL" --profile minimal --component rust-src
           rustup default "$RUST_CHANNEL"
+
+      - name: Save Intel toolchain cache
+        if: steps.intel-tools.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          key: intel-tools-v1-${{ runner.os }}
+          path: |
+            /usr/local/Cellar
+            /usr/local/opt
+            /usr/local/bin
+            /usr/local/lib
+            /usr/local/include
+            /usr/local/share
+            /usr/local/etc
+            ${{ runner.temp }}/llvm-x64
+            ${{ runner.temp }}/llvm20-build/bin
+            ${{ runner.temp }}/ipsw
+            ~/.rustup
+            ~/.cargo
 
       - name: Identify kernel SDK cache
         id: kernel-sdk
