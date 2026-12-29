@@ -1,0 +1,122 @@
+name: Build mailbox BootShim
+on:
+  workflow_dispatch:
+jobs:
+  shim:
+    runs-on: macos-26-intel
+    steps:
+      - name: Compile BootShim with UNXNFAT1 mailbox handoff
+        run: |
+          cat > BootShim.mailbox.S <<'EOF'
+          _Head:
+            adr   x1, _Payload
+            b     _Start
+
+          #if REQUIRES_KERNEL_HEADER == 1
+          _StackBase:
+            .quad FD_BASE
+          _StackSize:
+            .quad FD_SIZE + (_Payload - _Head)
+            .quad 0
+            .quad 0
+            .quad 0
+            .ascii "ARM\x64"
+            .long 0
+          #endif
+
+          _Start:
+            mov   x4, x1
+            mov   x15, x1
+            ldr   x5, =FD_BASE
+            cmp   x4, x5
+            beq   _Entry
+            ldr   x6, =FD_SIZE
+
+          _CopyLoop:
+            ldp   x2, x3, [x4], #16
+            stp   x2, x3, [x5], #16
+            subs  x6, x6, #16
+            b.ne  _CopyLoop
+            ldr   x5, =FD_BASE
+
+          _Entry:
+            dsb   sy
+            mrs   x9, ctr_el0
+            ubfx  x9, x9, #16, #4
+            mov   x10, #4
+            lsl   x9, x10, x9
+            sub   x10, x9, #1
+            bic   x8, x5, x10
+            ldr   x7, =FD_SIZE
+            add   x7, x5, x7
+
+          _CleanLoop:
+            dc    cvac, x8
+            add   x8, x8, x9
+            cmp   x8, x7
+            b.lo  _CleanLoop
+            dsb   sy
+            ic    iallu
+            dsb   sy
+            isb
+
+            /* Publish the appended UNXNFAT1 payload through the UniXNU mailbox. */
+            movz  x10, #0xa70f, lsl #16
+            movk  x10, #0xf000
+            movz  x11, #0x4e55
+            movk  x11, #0x4e58, lsl #16
+            movk  x11, #0x4452, lsl #32
+            movk  x11, #0x314b, lsl #48
+            str   x11, [x10]                  /* "UNIXNDRK1" */
+            movz  x12, #(_Payload - _Head)
+            movz  x13, #(FD_SIZE & 0xffff)
+            movk  x13, #((FD_SIZE >> 16) & 0xffff), lsl #16
+            add   x14, x12, x13               /* shim + FD_SIZE */
+            add   x12, x15, x14               /* payload physical address */
+            str   x12, [x10, #8]
+            ldr   x13, [x15, #0x10]           /* ARM64 image_size */
+            sub   x13, x13, x14               /* payload bytes */
+            str   x13, [x10, #16]
+            dsb   sy
+
+            br    x5
+
+          _Dead:
+            b     _Dead
+
+          .text
+          .ltorg
+          .align 4
+
+          _Payload:
+          EOF
+          clang --target=aarch64-none-elf -c -DFD_BASE=0xA7100000 -DFD_SIZE=0x300000 -DREQUIRES_KERNEL_HEADER=1 BootShim.mailbox.S -o shim.o
+          python3 - <<'PY'
+          import struct
+          d = open('shim.o', 'rb').read()
+          e_shoff, = struct.unpack_from('<Q', d, 0x28)
+          e_shentsize, e_shnum, e_shstrndx = struct.unpack_from('<HHH', d, 0x3A)
+          def sh(i): return struct.unpack_from('<IIQQQQIIQQ', d, e_shoff + i * e_shentsize)
+          st = sh(e_shstrndx); so, ss = st[4], st[5]
+          text = sym = strs = None
+          for i in range(e_shnum):
+              s = sh(i)
+              name = d[so + s[0]:d.find(b'\0', so + s[0])]
+              if name == b'.text': text = s
+              elif name == b'.symtab': sym = s
+              elif name == b'.strtab': strs = s
+          assert text and sym and strs
+          payload = None
+          for off in range(sym[4], sym[4] + sym[5], sym[9]):
+              n, info, other, shndx, val, size = struct.unpack_from('<IBBHQQ', d, off)
+              sname = d[strs[4] + n:d.find(b'\0', strs[4] + n)]
+              if sname == b'_Payload': payload = val
+          raw = d[text[4]:text[4] + text[5]]
+          assert payload == len(raw), (payload, len(raw))
+          open('shim.bin', 'wb').write(raw)
+          print('shim.bin', len(raw), 'bytes; _Payload', payload)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shim-mailbox
+          path: shim.bin
