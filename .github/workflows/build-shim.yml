@@ -20,6 +20,7 @@ jobs:
             .quad 0
             .quad 0
             .quad 0
+            .quad 0
             .ascii "ARM\x64"
             .long 0
           #endif
@@ -115,6 +116,8 @@ jobs:
               if sname == b'_Payload': payload = val
           raw = d[text[4]:text[4] + text[5]]
           assert payload == len(raw), (payload, len(raw))
+          assert raw[56:60] == b'ARMd', raw[56:60]
+          assert struct.unpack_from('<QQ', raw, 8) == (0xA7100000, len(raw) + 0x300000)
           open('shim.bin', 'wb').write(raw)
           print('shim.bin', len(raw), 'bytes; _Payload', payload)
           PY
