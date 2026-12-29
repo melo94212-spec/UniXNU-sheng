@@ -229,6 +229,19 @@ jobs:
           for tool in "$LLVM_PREFIX"/bin/lld*; do
             ln -sf "$tool" "/usr/local/opt/lld/bin/$(basename "$tool")"
           done
+          # The payload patcher resolves "ld.lld" via PATH (unixnu.util.tool),
+          # but its name starts with "ld." so the llvm-* / lld* globs miss it.
+          for name in ld.lld ld64.lld wasm-ld lld-link; do
+            if [ -x "$LLD_PREFIX/bin/$name" ]; then
+              ln -sf "$LLD_PREFIX/bin/$name" "$LLVM_TOOLS_BIN/$name"
+              ln -sf "$LLD_PREFIX/bin/$name" "/usr/local/opt/lld/bin/$name"
+            fi
+          done
+          if [ ! -x "$LLVM_TOOLS_BIN/ld.lld" ]; then
+            echo "ld.lld missing from $LLD_PREFIX/bin" >&2
+            ls -la "$LLD_PREFIX/bin" >&2
+            exit 1
+          fi
           echo "$LLVM_TOOLS_BIN" >> "$GITHUB_PATH"
           echo "CLANG_BIN=$TOOLCHAIN_DIR/" >> "$GITHUB_ENV"
           echo "NATIVE_METAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
