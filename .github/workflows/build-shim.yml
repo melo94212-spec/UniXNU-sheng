@@ -68,13 +68,15 @@ jobs:
             movk  x11, #0x4452, lsl #32
             movk  x11, #0x314b, lsl #48
             str   x11, [x10]                  /* "UNIXNDRK1" */
-            movz  x12, #(_Payload - _Head)
-            movz  x13, #(FD_SIZE & 0xffff)
-            movk  x13, #((FD_SIZE >> 16) & 0xffff), lsl #16
+            adr   x12, _Head                  /* _Head load address */
+            sub   x12, x15, x12               /* shim bytes = _Payload - _Head */
+            movz  x13, #0
+            movk  x13, #0x30, lsl #16         /* FD_SIZE = 0x300000 */
             add   x14, x12, x13               /* shim + FD_SIZE */
-            add   x12, x15, x14               /* payload physical address */
+            add   x12, x15, x13               /* payload physical address */
             str   x12, [x10, #8]
-            ldr   x13, [x15, #0x10]           /* ARM64 image_size */
+            adr   x12, _Head
+            ldr   x13, [x12, #0x10]           /* ARM64 image_size */
             sub   x13, x13, x14               /* payload bytes */
             str   x13, [x10, #16]
             dsb   sy
