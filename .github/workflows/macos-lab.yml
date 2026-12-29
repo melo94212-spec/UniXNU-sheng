@@ -51,7 +51,7 @@ jobs:
 
   images:
     if: ${{ !inputs.export_build_inputs }}
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 360
     env:
       UNIXNU_IPSW_JOBS: 16
@@ -195,11 +195,31 @@ jobs:
             device/drivers/Ath12kWifi/deps
             device/.cache/firmware
 
+      - name: Restore Intel toolchain cache
+        id: intel-tools
+        uses: actions/cache/restore@v4
+        with:
+          key: intel-tools-v1-${{ runner.os }}
+          path: |
+            /usr/local/Cellar
+            /usr/local/opt
+            /usr/local/bin
+            ${{ runner.temp }}/llvm20-build/bin
+            ${{ runner.temp }}/ipsw
+
       - name: Install build tools
         run: |
-          brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup unifdef openssl@3 zstd blacktop/tap/ipsw glslang
-          LLVM_PREFIX=$(brew --prefix llvm)
-          LLD_PREFIX=$(brew --prefix lld)
+          brew install dtc cmake mtools ninja bison pkgconf unifdef openssl@3 zstd glslang
+          LLVM_PREFIX="$RUNNER_TEMP/llvm-x64"
+          mkdir -p "$LLVM_PREFIX"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/llvm.tar.xz" https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-macOS-X64.tar.xz
+          tar -xJf "$RUNNER_TEMP/llvm.tar.xz" -C "$LLVM_PREFIX" --strip-components=1
+          LLD_PREFIX="$LLVM_PREFIX"
+          IPSW_PREFIX="$RUNNER_TEMP/ipsw"
+          mkdir -p "$IPSW_PREFIX/bin"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/ipsw.tar.gz" https://github.com/blacktop/ipsw/releases/download/v3.1.763/ipsw_3.1.763_macOS_x86_64.tar.gz
+          tar -xzf "$RUNNER_TEMP/ipsw.tar.gz" -C "$IPSW_PREFIX/bin"
+          echo "$IPSW_PREFIX/bin" >> "$GITHUB_PATH"
           BISON_PREFIX=$(brew --prefix bison)
           # Keep Homebrew llvm OFF PATH so Xcode clang compiles XNU/macOS cleanly.
           {
@@ -212,9 +232,74 @@ jobs:
             ln -sf "$LLVM_PREFIX/bin/$name" "$TOOLCHAIN_DIR/$name"
           done
           ln -sf "$LLD_PREFIX/bin/lld-link" "$TOOLCHAIN_DIR/lld-link"
+          # Core host-environment check resolves llvm-objcopy via PATH, not CLANG_BIN.
+          # LLVM 19's llvm-objcopy lacks Mach-O --globalize-symbol/--remove-section
+          # support (added in LLVM 20). Official LLVM 20 has no macOS X64 tarball,
+          # so build just the llvm-objcopy target from the 72MB llvm-20.1.8 source.
+          LLVM20_SRC="$RUNNER_TEMP/llvm20-src"
+          LLVM20_BUILD="$RUNNER_TEMP/llvm20-build"
+          if [ ! -x "$LLVM20_BUILD/bin/llvm-objcopy" ]; then
+            curl -fL --retry 3 -o "$RUNNER_TEMP/llvm20.src.tar.xz" https://github.com/llvm/llvm-project/releases/download/llvmorg-20.1.8/llvm-20.1.8.src.tar.xz
+            mkdir -p "$LLVM20_SRC"
+            tar -xJf "$RUNNER_TEMP/llvm20.src.tar.xz" -C "$LLVM20_SRC" --strip-components=1
+            # llvm-20.1.8.src.tar.xz is the standalone llvm/ subproject; its
+            # CMakeLists.txt includes ../cmake/Modules/{CMakePolicy,LLVMVersion}.cmake
+            # from the separate cmake tarball at the same level.
+            curl -fL --retry 3 -o "$RUNNER_TEMP/cmake20.src.tar.xz" https://github.com/llvm/llvm-project/releases/download/llvmorg-20.1.8/cmake-20.1.8.src.tar.xz
+            mkdir -p "$RUNNER_TEMP/cmake"
+            tar -xJf "$RUNNER_TEMP/cmake20.src.tar.xz" -C "$RUNNER_TEMP/cmake" --strip-components=1
+            cmake -S "$LLVM20_SRC" -B "$LLVM20_BUILD" -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DLLVM_TARGETS_TO_BUILD="AArch64" \
+              -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
+              -DLLVM_BUILD_UTILS=OFF -DLLVM_ENABLE_ZSTD=OFF \
+              -DCMAKE_C_COMPILER="$(xcrun -f clang)" -DCMAKE_CXX_COMPILER="$(xcrun -f clang++)"
+            cmake --build "$LLVM20_BUILD" --target llvm-objcopy -j "$(sysctl -n hw.ncpu)"
+          fi
+          # Expose all llvm-* tools (but not clang) so Xcode clang stays the compiler.
+          LLVM_TOOLS_BIN="$RUNNER_TEMP/llvm-tools-bin"
+          mkdir -p "$LLVM_TOOLS_BIN"
+          for tool in "$LLVM_PREFIX"/bin/llvm-*; do
+            ln -sf "$tool" "$LLVM_TOOLS_BIN/$(basename "$tool")"
+          done
+          ln -sf "$LLVM20_BUILD/bin/llvm-objcopy" "$LLVM_TOOLS_BIN/llvm-objcopy"
+          # Some core tree scripts resolve llvm as a hardcoded Path
+          # (/usr/local/opt/llvm/bin/llvm-objcopy) instead of PATH. Populate
+          # Homebrew's Intel opt prefix with our LLVM tools, with the LLVM 20
+          # Mach-O-capable llvm-objcopy in that slot too.
+          mkdir -p /usr/local/opt/llvm/bin /usr/local/opt/lld/bin
+          for tool in "$LLVM_PREFIX"/bin/llvm-*; do
+            ln -sf "$tool" "/usr/local/opt/llvm/bin/$(basename "$tool")"
+          done
+          ln -sf "$LLVM20_BUILD/bin/llvm-objcopy" /usr/local/opt/llvm/bin/llvm-objcopy
+          for tool in "$LLVM_PREFIX"/bin/lld*; do
+            ln -sf "$tool" "/usr/local/opt/lld/bin/$(basename "$tool")"
+          done
+          # The payload patcher resolves "ld.lld" via PATH (unixnu.util.tool),
+          # but its name starts with "ld." so the llvm-* / lld* globs miss it.
+          for name in ld.lld ld64.lld wasm-ld lld-link; do
+            if [ -x "$LLD_PREFIX/bin/$name" ]; then
+              ln -sf "$LLD_PREFIX/bin/$name" "$LLVM_TOOLS_BIN/$name"
+              ln -sf "$LLD_PREFIX/bin/$name" "/usr/local/opt/lld/bin/$name"
+            fi
+          done
+          if [ ! -x "$LLVM_TOOLS_BIN/ld.lld" ]; then
+            echo "ld.lld missing from $LLD_PREFIX/bin" >&2
+            ls -la "$LLD_PREFIX/bin" >&2
+            exit 1
+          fi
+          echo "$LLVM_TOOLS_BIN" >> "$GITHUB_PATH"
           echo "CLANG_BIN=$TOOLCHAIN_DIR/" >> "$GITHUB_ENV"
           echo "NATIVE_METAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
           echo "UNIXNU_NATIVEMETAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
+
+          # Homebrew has no x86_64 macOS bottles on Intel runners, so installing the
+          # rustup formula would bootstrap rustc from source (hours). Use the official
+          # prebuilt x86_64-apple-darwin rustup-init instead.
+          curl -fL --retry 3 -o "$RUNNER_TEMP/rustup-init" https://static.rust-lang.org/rustup/dist/x86_64-apple-darwin/rustup-init
+          chmod +x "$RUNNER_TEMP/rustup-init"
+          "$RUNNER_TEMP/rustup-init" -y --default-toolchain none --profile minimal
+          export PATH="$HOME/.cargo/bin:$PATH"
 
           RUST_CHANNEL="stable"
           if [ -f "NativeMetal/rust-toolchain.toml" ]; then
@@ -229,6 +314,19 @@ jobs:
           fi
           rustup toolchain install "$RUST_CHANNEL" --profile minimal --component rust-src
           rustup default "$RUST_CHANNEL"
+
+      - name: Save Intel toolchain cache
+        if: steps.intel-tools.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          key: intel-tools-v1-${{ runner.os }}
+          path: |
+            /usr/local/Cellar
+            /usr/local/opt
+            /usr/local/bin
+            ${{ runner.temp }}/llvm20-build/bin
+            ${{ runner.temp }}/ipsw
 
       - name: Identify kernel SDK cache
         id: kernel-sdk
